@@ -153,11 +153,39 @@ func partialTokenRune(r rune) bool {
 
 // homePathRe finds a home directory. A Windows profile folder can hold spaces
 // and apostrophes, so its name runs to the next separator when there is one.
-// Separators can be doubled, as in a path inside a JSON string.
+// Separators can be doubled, as in a path inside a JSON string. The Unix form
+// takes in the prefix of a mounted Windows drive, /var/home and /export/home, and
+// also matches project folders, so shortenHomes checks where each match starts.
 var homePathRe = regexp.MustCompile(
 	`[A-Za-z]:\\+Users\\+(?:[^\\/:*?"<>|\r\n]{1,64}(\\)|[^\\\s'"]+)` +
 		`|[A-Za-z]:/+Users/+(?:[^\\/:*?"<>|\r\n]{1,64}(/)|[^/\s'"]+)` +
-		`|(?:/Users|/home)/[^/\s'"` + "`" + `]+`)
+		`|(?:(?:(?:/mnt)?/[A-Za-z])?/Users|(?:/var|/export)?/home)/[^/\s'"` + "`" + `]+`)
+
+// midPathRe matches text that ends inside a path, so a slash after it
+// continues that path. The brackets close route folders such as (site).
+var midPathRe = regexp.MustCompile(`[\w.~@)\]}]$`)
+
+// pathLeadRe matches text that ends like a path but is followed by a new one:
+// a compiler flag such as -I, or a line break written as an escape.
+var pathLeadRe = regexp.MustCompile(`(?:(?:^|[\s'"=,])-[A-Za-z]|\\[nrt])$`)
+
+// shortenHomes replaces home directories with ~. A folder named home or Users
+// further down a path belongs to a project, so it stays.
+func shortenHomes(s string) string {
+	var b strings.Builder
+	end := 0
+	for _, m := range homePathRe.FindAllStringSubmatchIndex(s, -1) {
+		before := s[:m[0]]
+		if s[m[0]] == '/' && midPathRe.MatchString(before) && !pathLeadRe.MatchString(before) {
+			continue
+		}
+		b.WriteString(s[end:m[0]])
+		b.Write(homePathRe.ExpandString(nil, "~$1$2", s, m))
+		end = m[1]
+	}
+	b.WriteString(s[end:])
+	return b.String()
+}
 
 // escapedKeyRe finds a private key block whose line breaks are written as
 // \n escapes, as a key inside a JSON string is.
@@ -180,5 +208,5 @@ func redact(s string) string {
 		}
 		return block
 	})
-	return homePathRe.ReplaceAllString(secrets.Redact(s), "~$1$2")
+	return shortenHomes(secrets.Redact(s))
 }

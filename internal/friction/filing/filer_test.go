@@ -121,6 +121,44 @@ func TestFileCreatesTheIssueOnceAndLinksIt(t *testing.T) {
 	assert.Len(t, s.RequestsMatching(http.MethodPost, "/issues"), 1, "a linked pattern is never filed twice")
 }
 
+func TestFileKeepsProjectFoldersNamedHome(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ name, text, want string }{
+		{"relative path", "no, src/app/home/home.component.ts:14:5 fails", "no, src/app/home/home.component.ts:14:5 fails"},
+		{"dot-relative path", "no, ./app/home/page.tsx:12:7", "no, ./app/home/page.tsx:12:7"},
+		{"first folder", "no, ./home/index.js or ../Users/list.js", "no, ./home/index.js or ../Users/list.js"},
+		{"route group", "no, app/(site)/home/page.tsx", "no, app/(site)/home/page.tsx"},
+		{"route parameter", "no, app/[locale]/home/page.tsx", "no, app/[locale]/home/page.tsx"},
+		{"absolute path", "no, /srv/shop/app/home/page.tsx", "no, /srv/shop/app/home/page.tsx"},
+		{"below a home directory", "no, /home/janedoe/shop/app/home/page.tsx", "no, ~/shop/app/home/page.tsx"},
+		{"directly in a home directory", "no, /Users/janedoe/home/page.tsx", "no, ~/home/page.tsx"},
+		{"home directory", "no, /home/janedoe/shop/a.txt", "no, ~/shop/a.txt"},
+		{"after punctuation", "no, (/home/janedoe/a.ts:3) and dir=/Users/janedoe", "no, (~/a.ts:3) and dir=~"},
+		{"path list", "no, PATH=/home/janedoe/bin:/home/janedoe:/home/janedoe/go", "no, PATH=~/bin:~~/go"},
+		{"file URL", "no, file:///home/janedoe/a.html", "no, file://~/a.html"},
+		{"compiler flag", "no, cc -I/home/janedoe/include", "no, cc -I~/include"},
+		{"escaped line break", `no, failed\n/home/janedoe/a.ts`, `no, failed\n~/a.ts`},
+		{"system home", "no, /var/home/janedoe/a.ts", "no, ~/a.ts"},
+		{"exported home", "no, /export/home/janedoe/a.ts", "no, ~/a.ts"},
+		{"mounted Windows drive", "no, /mnt/c/Users/janedoe/a.ts", "no, ~/a.ts"},
+		{"Git Bash drive", "no, /c/Users/janedoe/a.ts", "no, ~/a.ts"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := katatest.New(t)
+			sig := correction
+			sig.Text = tt.text
+			f, _ := newFiler(t, s, katatest.DefaultProjectName, sig)
+			res, err := f.File(t.Context(), sig.Fingerprint())
+			require.NoError(t, err)
+			is := mustIssue(t, s, res.Link.IssueUID)
+			assert.Contains(t, is.Title, tt.want)
+			assert.Contains(t, is.Body, tt.want)
+			assert.NotContains(t, is.Title+is.Body, "janedoe")
+		})
+	}
+}
+
 func TestFileShortensWindowsHomeDirectories(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ name, text, want string }{
